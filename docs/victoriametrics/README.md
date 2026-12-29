@@ -273,6 +273,13 @@ Prometheus doesn't drop data during VictoriaMetrics restart. See [this article](
 
 ## vmui
 
+Single-node VictoriaMetrics serves web pages by default. Omitting `-http.disableWebUI` is equivalent to setting it to `false`.
+Set `-http.disableWebUI=true` to return HTTP 404 for the home page,
+VMUI, static assets, HTML scrape and debugging pages, the pprof index and proxied vmalert pages.
+Disabled pages return 404 before Basic authentication, so browsers do not prompt for credentials.
+The query and ingestion APIs, JSON and plain-text endpoints, and individual pprof profiles retain their existing authentication rules.
+Use `/health` instead of `/` for health checks. This flag does not restrict access to APIs.
+
 VictoriaMetrics provides UI for query troubleshooting and exploration. The UI is available at `http://victoriametrics:8428/vmui` 
 (or at `http://<vmselect>:8481/select/<accountID>/vmui/` in [cluster version of VictoriaMetrics](https://docs.victoriametrics.com/victoriametrics/cluster-victoriametrics/)).
 
@@ -2494,6 +2501,8 @@ Pass `-help` to VictoriaMetrics in order to see the list of supported command-li
      Whether to disable HTTP keep-alive for incoming connections at -httpListenAddr
   -http.disableResponseCompression
      Disable compression of HTTP responses to save CPU resources. By default, compression is enabled to save network bandwidth
+  -http.disableWebUI
+     Disable built-in web pages and their static assets while keeping API endpoints available
   -http.header.csp string
      Value for 'Content-Security-Policy' header, recommended: "default-src 'self'"
   -http.header.frameOptions string

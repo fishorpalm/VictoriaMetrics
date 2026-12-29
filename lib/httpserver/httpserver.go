@@ -77,6 +77,7 @@ var (
 type server struct {
 	shutdownDelayDeadline atomic.Int64
 	s                     *http.Server
+	isDisabledRoute       func(*http.Request) bool
 }
 
 // RequestHandler must serve the given request r and write response to w.
@@ -98,6 +99,8 @@ type ServeOptions struct {
 	//
 	// Mostly required by http proxy servers, which performs own authorization and requests routing
 	DisableBuiltinRoutes bool
+	// IsDisabledRoute identifies routes that must return 404 before authentication.
+	IsDisabledRoute func(*http.Request) bool
 }
 
 // Serve starts an http server on the given addrs with the given optional rh.
@@ -147,11 +150,12 @@ func serve(addr string, rh RequestHandler, idx int, opts ServeOptions) {
 		logger.Infof("pprof handlers are exposed at %s://%s/debug/pprof/", scheme, ln.Addr())
 	}
 
-	serveWithListener(addr, ln, rh, opts.DisableBuiltinRoutes)
+	serveWithListener(addr, ln, rh, opts)
 }
 
-func serveWithListener(addr string, ln net.Listener, rh RequestHandler, disableBuiltinRoutes bool) {
+func serveWithListener(addr string, ln net.Listener, rh RequestHandler, opts ServeOptions) {
 	var s server
+	s.isDisabledRoute = opts.IsDisabledRoute
 
 	s.s = &http.Server{
 
@@ -179,7 +183,7 @@ func serveWithListener(addr string, ln net.Listener, rh RequestHandler, disableB
 		}
 	}
 	rhw := rh
-	if !disableBuiltinRoutes {
+	if !opts.DisableBuiltinRoutes {
 		rhw = func(w http.ResponseWriter, r *http.Request) bool {
 			return builtinRoutesHandler(&s, r, w, rh)
 		}
@@ -367,6 +371,10 @@ func builtinRoutesHandler(s *server, r *http.Request, w http.ResponseWriter, rh 
 	h := w.Header()
 
 	path := r.URL.Path
+	if s.isDisabledRoute != nil && s.isDisabledRoute(r) {
+		http.NotFound(w, r)
+		return true
+	}
 	if strings.HasSuffix(path, "/favicon.ico") {
 		w.Header().Set("Cache-Control", "max-age=3600")
 		faviconRequests.Inc()

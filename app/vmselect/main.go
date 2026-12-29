@@ -96,10 +96,7 @@ var vmuiFiles embed.FS
 
 var vmuiFileServer = http.FileServer(http.FS(vmuiFiles))
 
-// RequestHandler handles remote read API requests
-func RequestHandler(w http.ResponseWriter, r *http.Request) bool {
-	path := strings.ReplaceAll(r.URL.Path, "//", "/")
-
+func normalizeRequestPath(path string) string {
 	// Strip /prometheus and /graphite prefixes in order to provide path compatibility with cluster version
 	//
 	// See https://docs.victoriametrics.com/victoriametrics/cluster-victoriametrics/#url-format
@@ -109,6 +106,16 @@ func RequestHandler(w http.ResponseWriter, r *http.Request) bool {
 	case strings.HasPrefix(path, "/graphite/"):
 		path = path[len("/graphite"):]
 	}
+	if strings.HasPrefix(path, "/graph/") {
+		// This is needed for serving /graph URLs from Prometheus datasource in Grafana.
+		path = strings.Replace(path, "/graph/", "/vmui/", 1)
+	}
+	return path
+}
+
+// RequestHandler handles remote read API requests
+func RequestHandler(w http.ResponseWriter, r *http.Request) bool {
+	path := normalizeRequestPath(strings.ReplaceAll(r.URL.Path, "//", "/"))
 
 	if handleStaticAndSimpleRequests(w, r, path) {
 		return true
@@ -424,6 +431,26 @@ func RequestHandler(w http.ResponseWriter, r *http.Request) bool {
 	}
 }
 
+// IsWebUIRequest distinguishes web pages from APIs sharing the same routes.
+func IsWebUIRequest(r *http.Request, path string) bool {
+	path = normalizeRequestPath(path)
+	switch path {
+	case "/vmui", "/graph":
+		return true
+	case "/vmalert", "/vmalert/", "/vmalert/alerts", "/vmalert/alert", "/vmalert/rule", "/vmalert/groups", "/vmalert/notifiers":
+		// Only hide the pages served by app/vmalert/web.go. Other paths are proxied APIs.
+		return true
+	case "/vmui/config.json", "/vmui/custom-dashboards", "/vmui/timezone":
+		return false
+	case "/expand-with-exprs", "/metric-relabel-debug", "/target-relabel-debug":
+		return r.FormValue("format") != "json"
+	case "/rules":
+		// vmalert serves an HTML page here, while the local fallback returns JSON.
+		return *vmalertProxyURL != ""
+	}
+	return strings.HasPrefix(path, "/vmui/") || strings.HasPrefix(path, "/vmalert/static")
+}
+
 func handleStaticAndSimpleRequests(w http.ResponseWriter, r *http.Request, path string) bool {
 	// vmui access.
 	if path == "/vmui" || path == "/graph" {
@@ -435,10 +462,6 @@ func handleStaticAndSimpleRequests(w http.ResponseWriter, r *http.Request, path 
 		newURL := path + "/?" + r.Form.Encode()
 		httpserver.Redirect(w, newURL)
 		return true
-	}
-	if strings.HasPrefix(path, "/graph/") {
-		// This is needed for serving /graph URLs from Prometheus datasource in Grafana.
-		path = strings.Replace(path, "/graph/", "/vmui/", 1)
 	}
 	if path == "/vmui/custom-dashboards" {
 		if err := handleVMUICustomDashboards(w); err != nil {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/VictoriaMetrics/VictoriaMetrics/app/vminsert"
@@ -26,6 +27,7 @@ import (
 )
 
 var (
+	disableWebUI     = flag.Bool("http.disableWebUI", false, "Disable built-in web pages and their static assets while keeping API endpoints available")
 	httpListenAddrs  = flagutil.NewArrayString("httpListenAddr", "TCP addresses to listen for incoming http requests. See also -tls and -httpListenAddr.useProxyProtocol")
 	useProxyProtocol = flagutil.NewArrayBool("httpListenAddr.useProxyProtocol", "Whether to use proxy protocol for connections accepted at the corresponding -httpListenAddr . "+
 		"See https://www.haproxy.org/download/1.8/doc/proxy-protocol.txt . "+
@@ -100,9 +102,13 @@ func main() {
 
 	startSelfScraper()
 
-	go httpserver.Serve(listenAddrs, requestHandler, httpserver.ServeOptions{
+	opts := httpserver.ServeOptions{
 		UseProxyProtocol: useProxyProtocol,
-	})
+	}
+	if *disableWebUI {
+		opts.IsDisabledRoute = isWebUIRequest
+	}
+	go httpserver.Serve(listenAddrs, requestHandler, opts)
 	logger.Infof("started VictoriaMetrics in %.3f seconds", time.Since(startTime).Seconds())
 
 	pushmetrics.Init()
@@ -125,6 +131,18 @@ func main() {
 	vmselect.Stop()
 
 	logger.Infof("the VictoriaMetrics has been stopped in %.3f seconds", time.Since(startTime).Seconds())
+}
+
+func isWebUIRequest(r *http.Request) bool {
+	path := strings.ReplaceAll(r.URL.Path, "//", "/")
+	if path == "/" || path == "/debug/pprof/" || strings.HasSuffix(path, "/favicon.ico") {
+		return true
+	}
+	p := strings.TrimPrefix(path, "/prometheus")
+	if p == "/targets" {
+		return strings.Contains(r.Header.Get("Accept"), "text/html")
+	}
+	return p == "/service-discovery" || strings.HasPrefix(p, "/static") || vmselect.IsWebUIRequest(r, path)
 }
 
 func requestHandler(w http.ResponseWriter, r *http.Request) bool {

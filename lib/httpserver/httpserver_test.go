@@ -144,6 +144,34 @@ func TestAuthKeyMetrics(t *testing.T) {
 	tstWithOutAuthKey("wrong", "wrong", 401)
 }
 
+func TestDisabledRouteBeforeBasicAuth(t *testing.T) {
+	origUsername := *httpAuthUsername
+	*httpAuthUsername = "test"
+	defer func() { *httpAuthUsername = origUsername }()
+
+	srv := &server{isDisabledRoute: func(r *http.Request) bool { return r.URL.Path == "/vmui/" }}
+	check := func(path, password string, status int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		if password != "" {
+			r.SetBasicAuth("test", password)
+		}
+		if !builtinRoutesHandler(srv, r, w, nil) || w.Code != status {
+			t.Errorf("%s: got %d, want %d", path, w.Code, status)
+		}
+		if challenge := w.Header().Get("WWW-Authenticate"); (challenge != "") != (status == http.StatusUnauthorized) {
+			t.Errorf("%s: unexpected WWW-Authenticate header %q", path, challenge)
+		}
+	}
+	check("/vmui/", "", http.StatusNotFound)
+	check("/vmui/", "wrong", http.StatusNotFound)
+	check("/api/v1/query", "", http.StatusUnauthorized)
+	check("/health", "", http.StatusOK)
+	srv.isDisabledRoute = nil
+	check("/vmui/", "", http.StatusUnauthorized)
+}
+
 func TestHandlerWrapper(t *testing.T) {
 	const hstsHeader = "foo"
 	const frameOptionsHeader = "bar"
